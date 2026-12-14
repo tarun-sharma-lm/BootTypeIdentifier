@@ -11,16 +11,32 @@ if /i not "%EXPECTED%"=="cold" if /i not "%EXPECTED%"=="warm" (
 
 set "ADB=adb"
 if not "%~2"=="" set "ADB=adb -s %~2"
+
+echo Waiting for device...
 %ADB% wait-for-device
+:waitboot
+set "BOOTED="
+for /f "usebackq delims=" %%V in (`%ADB% shell getprop sys.boot_completed`) do set "BOOTED=%%V"
+if not "!BOOTED:~0,1!"=="1" (
+    timeout /t 1 /nobreak >nul
+    goto waitboot
+)
 
 call :getprop ro.product.model MODEL
+
 set "BC="
 for /f "usebackq delims=" %%V in (`%ADB% shell settings get global boot_count`) do set "BC=%%V"
+if not defined BC set "BC=n/a"
+if /i "!BC!"=="null" set "BC=n/a"
+
+set "UP="
+for /f "usebackq tokens=1" %%V in (`%ADB% shell cat /proc/uptime`) do set "UP=%%V"
+if not defined UP set "UP=n/a"
 
 set "CSV=%~dp0bootcheck_results.csv"
-if not exist "%CSV%" echo model,boot_count,expected,property,value,detected,result>"%CSV%"
+if not exist "%CSV%" echo model,boot_count,uptime_s,expected,property,value,detected,result>"%CSV%"
 
-echo Device: !MODEL!   boot_count: !BC!   expected: %EXPECTED%
+echo Device: !MODEL!   boot_count: !BC!   uptime: !UP!s   expected: %EXPECTED%
 echo -------------------------------------------------------------------------------
 set i=0
 set PASSES=
@@ -32,7 +48,7 @@ for %%P in (sys.boot.reason sys.boot.reason.last ro.boot.bootreason persist.sys.
     if /i "!DET!"=="%EXPECTED%" set "RES=PASS"
     if /i "!DET!"=="unknown" set "RES=N/A"
     echo !i!^) %%P -^> !VAL!   [detected: !DET!]   !RES!
-    echo !MODEL!,!BC!,%EXPECTED%,%%P,!VAL!,!DET!,!RES!>>"%CSV%"
+    echo "!MODEL!","!BC!","!UP!",%EXPECTED%,%%P,"!VAL!",!DET!,!RES!>>"%CSV%"
     if "!RES!"=="PASS" set "PASSES=!PASSES! %%P"
 )
 echo -------------------------------------------------------------------------------
@@ -56,6 +72,10 @@ if "%V%"=="(empty)" (
     if /i "%2"=="persist.sys.boot.reason" set "%3=cold"
     goto :eof
 )
+if /i "%V%"=="reboot" (
+    set "%3=cold"
+    goto :eof
+)
 echo %V%| findstr /b /i "cold hard power_on poweron pon shutdown" >nul && set "%3=cold"
-echo %V%| findstr /b /i "warm reboot recovery bootloader watchdog kernel_panic" >nul && set "%3=warm"
+echo %V%| findstr /b /i "warm reboot, recovery bootloader watchdog kernel_panic" >nul && set "%3=warm"
 goto :eof
